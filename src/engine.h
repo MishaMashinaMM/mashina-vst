@@ -15,3 +15,13 @@ void mashina_engine_panic(MashinaEngine*);
 #ifdef __cplusplus
 }
 #endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+int mashina_engine_panel_event(MashinaEngine*,uint32_t action,uint32_t role,int32_t value);
+int mashina_engine_panel_frame(MashinaEngine*,uint16_t* pixels,uint32_t* draws,
+                               uint32_t* buttons,uint32_t* dimButtons,uint32_t* keys,uint32_t* dimKeys);
+#ifdef __cplusplus
+}
+#endif

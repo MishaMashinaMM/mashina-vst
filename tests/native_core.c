@@ -35,6 +35,15 @@ int main(void)
         assert(web_midi(0x80,60,0));
         render_energy(44100);
     }
+    uint32_t before=web_screen_draws();
+    web_buttons(1u<<B_EDIT);render_energy(2048);
+    web_buttons(0);render_energy(2048);
+    assert(web_screen_draws()>before);
+    assert(!ui.home && PAGES[ui.page].fam==FAM_EDIT);
+    web_buttons(1u<<B_HOME);render_energy(2048);
+    web_buttons(0);render_energy(2048);
+    assert(ui.home);
+    puts("PASS: real panel EDIT/HOME navigation and LCD redraw");
     puts("PASS: actual firmware, 96 factory slots, MIDI and all three rates");
     return 0;
 }

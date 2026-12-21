@@ -70,3 +70,35 @@ void mashina_engine_panic(MashinaEngine* e)
     if (wasm_rt_impl_try()) { e->ready=0; return; }
     w2c_mashina_mashina_panic(&e->module);
 }
+
+int mashina_engine_panel_event(MashinaEngine* e,uint32_t action,uint32_t role,int32_t value)
+{
+    if(!e || !e->ready)return 0;
+    if(wasm_rt_impl_try()){e->ready=0;return 0;}
+    switch(action) {
+    case 0: w2c_mashina_web_buttons(&e->module,(uint32_t)value);break;
+    case 1: w2c_mashina_web_keys(&e->module,(uint32_t)value);break;
+    case 2: w2c_mashina_web_enc(&e->module,role,(uint32_t)value);break;
+    case 3: w2c_mashina_web_master(&e->module,(uint32_t)value);break;
+    default:return 0;
+    }
+    return 1;
+}
+int mashina_engine_panel_frame(MashinaEngine* e,uint16_t* pixels,uint32_t* draws,
+                               uint32_t* buttons,uint32_t* dimButtons,uint32_t* keys,uint32_t* dimKeys)
+{
+    if(!e || !e->ready)return 0;
+    if(wasm_rt_impl_try()){e->ready=0;return 0;}
+    uint32_t addr=w2c_mashina_web_screen(&e->module);
+    wasm_rt_memory_t* mem=w2c_mashina_memory(&e->module);
+    const size_t bytes=240u*240u*sizeof(uint16_t);
+    if(addr>mem->size || bytes>mem->size-addr){e->ready=0;return 0;}
+    // AOT memory is little endian on x86; firmware LCD words are byte swapped.
+    uint32_t n=w2c_mashina_web_screen_draws(&e->module);
+    if(*draws!=n || !*draws) {memcpy(pixels,mem->data+addr,bytes);*draws=n;}
+    *buttons=w2c_mashina_web_lit_buttons(&e->module);
+    *dimButtons=w2c_mashina_web_dim_buttons(&e->module);
+    *keys=w2c_mashina_web_lit_keys(&e->module);
+    *dimKeys=w2c_mashina_web_dim_keys(&e->module);
+    return 1;
+}

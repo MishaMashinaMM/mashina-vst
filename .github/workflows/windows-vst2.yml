@@ -21,6 +21,7 @@ jobs:
           repository: DISTRHO/DPF
           ref: 4238e1c7f0351bbe488d79f0899c540543ac7583
           path: deps/dpf
+          submodules: recursive
       - uses: actions/checkout@v4
         with:
           repository: WebAssembly/wabt
@@ -109,6 +110,8 @@ jobs:
             mkdir -p "build/source/deps/$dep"
             git -C "deps/$dep" archive HEAD | tar -x -C "build/source/deps/$dep"
           done
+          mkdir -p build/source/deps/dpf/dgl/src/pugl-upstream
+          git -C deps/dpf/dgl/src/pugl-upstream archive HEAD | tar -x -C build/source/deps/dpf/dgl/src/pugl-upstream
           cp deps/dpf/distrho/src/xaymar-vst2/vst.h build/source/deps/dpf/distrho/src/xaymar-vst2/vst.h
           mkdir -p build/source/deps/firmware/build
           cp -r deps/firmware/build/gen build/source/deps/firmware/build/

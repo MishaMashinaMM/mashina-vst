@@ -6,6 +6,7 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <cmath>
 #include <cstdio>
 #include <vector>
@@ -63,6 +64,40 @@ static double render(vst_effect* e,unsigned blocks)
     }
     return sum;
 }
+static BOOL CALLBACK findPanel(HWND hwnd,LPARAM data) {
+    char text[128]{};GetWindowTextA(hwnd,text,sizeof(text));
+    if(std::strcmp(text,"MASHINA Panel")==0) {
+        *reinterpret_cast<HWND*>(data)=hwnd;return FALSE;
+    }
+    return TRUE;
+}
+static void pump() {
+    MSG msg;while(PeekMessage(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessage(&msg);}
+}
+static void editor(vst_effect* e) {
+    assert(e->flags&1);
+    vst_rect* rect=nullptr;
+    assert(dispatch(e,13,0,&rect) && rect && rect->right>=704 && rect->bottom>=470);
+    HWND hostWindow=CreateWindowExA(0,"STATIC","Host",WS_OVERLAPPEDWINDOW,
+        0,0,800,570,nullptr,nullptr,GetModuleHandle(nullptr),nullptr);
+    assert(hostWindow);ShowWindow(hostWindow,SW_SHOWNOACTIVATE);
+    for(int pass=0;pass<2;++pass){
+        dispatch(e,14,0,hostWindow);pump();
+        HWND panel=nullptr;EnumChildWindows(hostWindow,findPanel,reinterpret_cast<LPARAM>(&panel));
+        assert(panel && IsWindow(panel));
+        // Click real HOME/EDIT controls and test editor close/reopen.
+        SendMessage(panel,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(535,104));
+        render(e,12);
+        SendMessage(panel,WM_LBUTTONUP,0,MAKELPARAM(535,104));
+        render(e,12);
+        SendMessage(panel,WM_TIMER,1,0);UpdateWindow(panel);
+        dispatch(e,19);pump();
+        dispatch(e,15);pump();
+        assert(!IsWindow(panel));
+    }
+    DestroyWindow(hostWindow);
+    puts("PASS: Win32 embedded editor, button input, close and reopen");
+}
 static void close(vst_effect* e){dispatch(e,12,0);dispatch(e,1);}
 int main(int argc,char** argv)
 {
@@ -90,6 +125,7 @@ int main(int argc,char** argv)
     assert(std::fabs(a->get_parameter(a,0))<0.001f);
     send(b,0x90,60,100);assert(render(b,60)>0.001);
     send(b,0x80,60,0);
+    editor(a);
     close(a);close(b);FreeLibrary(dll);
     puts("PASS: real x86 DLL, both entry points, two isolated instances, 44.1/48 kHz MIDI and audio");
 }
