@@ -1,10 +1,10 @@
-# MASHINA FL9 build provenance
+# MASHINA SAMPLER FL9 build provenance
 
 ## Pinned inputs
 
 | Source | Commit | License |
 |---|---|---|
-| MASHINA firmware | `95ab7b78d3cc7801f457801ccad4ef27d3d5b554` | GPL-3.0-only, with listed third-party notices |
+| MASHINA DRUM SAMPLER firmware | `1302585ad499fae2f287c9300814156835770a63` | GPL-3.0-only, with listed third-party notices |
 | DISTRHO Plugin Framework | `4238e1c7f0351bbe488d79f0899c540543ac7583` | ISC; its clean-room VST2 interface uses BSD-2-Clause notice |
 | WebAssembly Binary Toolkit | `3e826ecde1adfba5f88d10d361131405637e65a3` (1.0.36) | Apache-2.0 |
 
@@ -38,7 +38,7 @@ generated headers and native-translation inputs. No official M-VAVE firmware is
 bundled or required. No Steinberg VST2 SDK files are included.
 
 Links:
-- https://github.com/MishaMashinaMM/mashina-fm1-fw
+- https://github.com/MishaMashinaMM/mashina-sampler
 - https://github.com/DISTRHO/DPF/blob/main/LICENSING.md
 - https://github.com/Xaymar/vst2sdk
 - https://github.com/WebAssembly/wabt/tree/1.0.36/wasm2c
@@ -46,4 +46,9 @@ Links:
 
 FL9 milestone 3 also patches only the pinned DPF VST2 get/set chunk dispatch via `scripts/patch_dpf.py`, using the bounded MASHINA-specific binary state packet. The supplied source archive includes the patched wrapper. The VST3 branch is unchanged.
 
-Milestone 4 directly includes the pinned firmware `editor_backup.c`, `usb_full_restore.c` and MFB1 framing in the isolated module. Export follows the actual Web Library CAPTURE_USER / FPC1 / PER6 wire bytes, tested against the unmodified Web Library JavaScript encoder. Hardware USB/MIDI transport is not compiled for these entry points.
+The SAMPLER port derives from the tested synthesizer FL9 branch at
+`2c66db8b1baf1fd1f8aff7353709d747f13eeb45`. It uses the sampler firmware's
+unified drum/sampling core, genuine boot, panel and MSB restore, and the
+original 32-sound starter generator. The synthesizer and VST3 branches are
+unchanged. MSB1 is tested against the sampler Web Library's independent
+JavaScript encoder and the firmware's exact preflight and restoration code.

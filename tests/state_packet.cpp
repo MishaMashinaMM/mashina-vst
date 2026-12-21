@@ -9,12 +9,12 @@ int main(int argc,char** argv){
     assert(argc==2);
     std::ifstream f(argv[1],std::ios::binary);
     const std::vector<uint8_t> input((std::istreambuf_iterator<char>(f)),std::istreambuf_iterator<char>());
-    MashinaState::Params p;p.slot=68;p.rate=2;p.loadedSlot=65;p.loadedRate=1;
+    MashinaState::Params p;
     std::vector<uint8_t> packed,decoded;
     assert(MashinaState::pack(input.data(),input.size(),p,packed));
     MashinaState::Params q;
     assert(MashinaState::unpack(packed.data(),packed.size(),decoded,q));
-    assert(input==decoded && q.slot==68 && q.rate==2 && q.loadedSlot==65 && q.loadedRate==1);
+    assert(input==decoded && !q.slot && !q.rate && !q.loadedSlot && !q.loadedRate);
     printf("PASS: actual full store compressed from %zu to %zu bytes\n",input.size(),packed.size());
     assert(!MashinaState::unpack(packed.data(),packed.size()-1,decoded,q));
     packed.back()^=1;assert(!MashinaState::unpack(packed.data(),packed.size(),decoded,q));packed.back()^=1;

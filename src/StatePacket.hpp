@@ -9,13 +9,12 @@
 #include <cstring>
 
 namespace MashinaState {
-constexpr uint32_t Magic=0x5453564du; // MVST
+constexpr uint32_t Magic=0x54535653u; // SVST
 constexpr uint32_t Version=1, Header=36;
 constexpr uint32_t MaxPacket=MASHINA_STATE_MAX+(MASHINA_STATE_MAX+127u)/128u+Header;
-struct Params {uint32_t slot=33,rate=0,loadedSlot=33,loadedRate=0;};
+struct Params {uint32_t slot=0,rate=0,loadedSlot=0,loadedRate=0;};
 inline bool valid(const Params& p) {
-    return p.slot>=33 && p.slot<=128 && p.rate<=2 &&
-           p.loadedSlot>=33 && p.loadedSlot<=128 && p.loadedRate<=2;
+    return !p.slot && !p.rate && !p.loadedSlot && !p.loadedRate;
 }
 inline uint32_t crc(uint32_t c,const uint8_t* p,size_t n) {
     for(size_t i=0;i<n;i++) {

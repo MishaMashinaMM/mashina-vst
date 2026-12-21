@@ -1,11 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #pragma once
 #define DISTRHO_PLUGIN_BRAND "Misha Mashina"
-#define DISTRHO_PLUGIN_NAME "MASHINA"
+#define DISTRHO_PLUGIN_NAME "MASHINA SAMPLER"
 #define DISTRHO_PLUGIN_URI "https://github.com/MishaMashinaMM/mashina-vst"
-#define DISTRHO_PLUGIN_CLAP_ID "com.mishamashina.mashina"
+#define DISTRHO_PLUGIN_CLAP_ID "com.mishamashina.sampler"
 #define DISTRHO_PLUGIN_BRAND_ID Mshn
-#define DISTRHO_PLUGIN_UNIQUE_ID Msh9
+#define DISTRHO_PLUGIN_UNIQUE_ID MSm9
 #define DISTRHO_PLUGIN_HAS_UI 1
 #define DISTRHO_PLUGIN_WANT_DIRECT_ACCESS 1
 #define DISTRHO_UI_USE_EXTERNAL 1

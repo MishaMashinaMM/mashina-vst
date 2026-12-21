@@ -17,32 +17,32 @@
 
 START_NAMESPACE_DISTRHO
 PanelBridge* getMashinaPanel(void* instance);
-bool mashinaExportMfb(void*,std::vector<uint8_t>&);
-bool mashinaImportMfb(void*,const uint8_t*,uint32_t);
+bool mashinaExportMsb(void*,std::vector<uint8_t>&);
+bool mashinaImportMsb(void*,const uint8_t*,uint32_t);
 
 namespace {
 constexpr int W=704,H=470;
-constexpr COLORREF bg=RGB(16,17,20), orange=RGB(255,153,0), fg=RGB(233,231,225);
-const char* buttonNames[]={"FX","SCL","ENV","LFO","EDIT","GLO","HOME","SAVE","ARP","SEQ","PLAY","REC","OCT-","OCT+"};
+constexpr COLORREF bg=RGB(16,17,20), orange=RGB(242,66,12), fg=RGB(233,231,225);
+const char* buttonNames[]={"FX","SEL","ENV","LFO","EDIT","GLO","HOME","SAVE","ARP","SEQ","PLAY","REC","OCT-","OCT+"};
 const char* encoderNames[]={"SELECT","ALGO","PRESET","K1","K2","K3","K4","MASTER"};
 const int whiteKeys[]={0,2,4,6,7,9,11,12,14,16,18,19,21,23,24,26};
 const char* noteNames[]={"F","F#","G","G#","A","A#","B","C","C#","D","D#","E"};
 RECT box(int x,int y,int w,int h){return RECT{x,y,x+w,y+h};}
 RECT importRect(){return box(430,12,125,31);}
 RECT exportRect(){return box(561,12,125,31);}
-bool chooseMfb(HWND owner,bool save,wchar_t (&path)[32768]) {
+bool chooseMsb(HWND owner,bool save,wchar_t (&path)[32768]) {
     OPENFILENAMEW of{};of.lStructSize=sizeof(of);of.hwndOwner=owner;
-    of.lpstrFilter=L"MASHINA backup (*.MFB)\0*.MFB\0All files\0*.*\0\0";
-    of.lpstrFile=path;of.nMaxFile=32768;of.lpstrDefExt=L"MFB";
+    of.lpstrFilter=L"MASHINA SAMPLER backup (*.MSB)\0*.MSB\0All files\0*.*\0\0";
+    of.lpstrFile=path;of.nMaxFile=32768;of.lpstrDefExt=L"MSB";
     of.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|
              (save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
     return save?GetSaveFileNameW(&of)!=FALSE:GetOpenFileNameW(&of)!=FALSE;
 }
-bool readMfb(const wchar_t* path,std::vector<uint8_t>& data) {
+bool readMsb(const wchar_t* path,std::vector<uint8_t>& data) {
     HANDLE h=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(h==INVALID_HANDLE_VALUE)return false;
     LARGE_INTEGER size{};
-    bool ok=GetFileSizeEx(h,&size) && size.QuadPart>=508 && size.QuadPart<=MASHINA_MFB_MAX;
+    bool ok=GetFileSizeEx(h,&size) && size.QuadPart>=MASHINA_MSB_MIN && size.QuadPart<=MASHINA_MSB_MAX;
     if(ok) {
         try {data.resize(static_cast<size_t>(size.QuadPart));}
         catch(...){CloseHandle(h);return false;}
@@ -51,7 +51,7 @@ bool readMfb(const wchar_t* path,std::vector<uint8_t>& data) {
     }
     CloseHandle(h);return ok;
 }
-bool writeMfb(const wchar_t* path,const std::vector<uint8_t>& data) {
+bool writeMsb(const wchar_t* path,const std::vector<uint8_t>& data) {
     // Never truncate an existing good backup if writing the new file fails.
     std::wstring temp=std::wstring(path)+L".tmp-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount());
     HANDLE h=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
@@ -111,17 +111,17 @@ class MashinaUI final : public UI {
     void transfer(bool save) {
         releaseAll();
         wchar_t path[32768]={};
-        if(!chooseMfb(window,save,path))return;
-        if(!save && MessageBoxW(window,L"Replace this MASHINA instance's full performance, 32 USER presets, 27 projects and settings?\n\nExport a backup first if you want to keep the current state.",L"Import MASHINA backup",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return;
+        if(!chooseMsb(window,save,path))return;
+        if(!save && MessageBoxW(window,L"Replace this SAMPLER instance's 32 samples, eight kits, live performance and CC macros?\n\nExport a backup first if you want to keep the current state.",L"Import MASHINA SAMPLER backup",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return;
         bool ok=false;
         try {
             std::vector<uint8_t> bytes;
-            if(save)ok=mashinaExportMfb(getPluginInstancePointer(),bytes) && writeMfb(path,bytes);
-            else ok=readMfb(path,bytes) && mashinaImportMfb(getPluginInstancePointer(),bytes.data(),uint32_t(bytes.size()));
+            if(save)ok=mashinaExportMsb(getPluginInstancePointer(),bytes) && writeMsb(path,bytes);
+            else ok=readMsb(path,bytes) && mashinaImportMsb(getPluginInstancePointer(),bytes.data(),uint32_t(bytes.size()));
         }catch(...){ok=false;}
-        MessageBoxW(window,ok?(save?L"MFB backup exported.":L"MFB backup imported into this instance."):
-                    (save?L"Export failed. Check the saved USER sounds and destination path.":L"Import failed. The previous synthesizer state has been retained."),
-                    L"MASHINA",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONERROR));
+        MessageBoxW(window,ok?(save?L"MSB backup exported.":L"MSB backup imported into this instance."):
+                    (save?L"Export failed. Check the sample bank, kits and destination path.":L"Import failed. The previous sampler state has been retained."),
+                    L"MASHINA SAMPLER",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONERROR));
     }
     void turn(int i,int n) {
         if(!n)return;
@@ -143,10 +143,10 @@ class MashinaUI final : public UI {
     void paint(HDC dc) {
         RECT all=box(0,0,W,H);fill(dc,all,bg);
         HGDIOBJ original=SelectObject(dc,titleFont);
-        label(dc,box(16,10,320,33),"MASHINA",orange,DT_LEFT);
+        label(dc,box(16,10,320,33),"MASHINA SAMPLER",orange,DT_LEFT);
         SelectObject(dc,font);
-        fill(dc,importRect(),RGB(41,43,47));label(dc,importRect(),"IMPORT MFB",orange);
-        fill(dc,exportRect(),RGB(41,43,47));label(dc,exportRect(),"EXPORT MFB",orange);
+        fill(dc,importRect(),RGB(41,43,47));label(dc,importRect(),"IMPORT MSB",orange);
+        fill(dc,exportRect(),RGB(41,43,47));label(dc,exportRect(),"EXPORT MSB",orange);
         fill(dc,box(116,49,308,256),RGB(7,8,9));
         // LCD is 240x240; scale uniformly, preserving actual firmware pixels.
         BITMAPINFO bmi{};bmi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
@@ -260,7 +260,7 @@ public:
         if(!parent)return;
         font=CreateFontA(-13,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,"Segoe UI");
         titleFont=CreateFontA(-28,0,0,0,FW_BOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,"Segoe UI");
-        window=CreateWindowExA(0,"STATIC","MASHINA Panel",WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|WS_TABSTOP|SS_NOTIFY,0,0,W,H,parent,nullptr,GetModuleHandle(nullptr),nullptr);
+        window=CreateWindowExA(0,"STATIC","MASHINA SAMPLER Panel",WS_CHILD|WS_VISIBLE|WS_CLIPSIBLINGS|WS_TABSTOP|SS_NOTIFY,0,0,W,H,parent,nullptr,GetModuleHandle(nullptr),nullptr);
         if(!window)return;
         SetWindowLongPtr(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(this));
         previous=reinterpret_cast<WNDPROC>(SetWindowLongPtr(window,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(&route)));

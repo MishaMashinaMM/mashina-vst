@@ -44,7 +44,7 @@ static vst_effect* open(Entry entry,float rate)
 {
     auto* e=const_cast<vst_effect*>(entry(host));
     assert(e && e->magic_number==0x56737450 && e->num_inputs==0 && e->num_outputs==2);
-    assert((e->flags&(1<<8)) && (e->flags&(1<<4)) && (e->flags&(1<<5)) && e->process_float && e->num_params==2);
+    assert((e->flags&(1<<8)) && (e->flags&(1<<4)) && (e->flags&(1<<5)) && e->process_float && e->num_params==0);
     dispatch(e,0);dispatch(e,10,0,nullptr,rate);dispatch(e,11,1024);dispatch(e,12,1);
     return e;
 }
@@ -67,7 +67,7 @@ static double render(vst_effect* e,unsigned blocks)
 }
 static BOOL CALLBACK findPanel(HWND hwnd,LPARAM data) {
     char text[128]{};GetWindowTextA(hwnd,text,sizeof(text));
-    if(std::strcmp(text,"MASHINA Panel")==0) {
+    if(std::strcmp(text,"MASHINA SAMPLER Panel")==0) {
         *reinterpret_cast<HWND*>(data)=hwnd;return FALSE;
     }
     return TRUE;
@@ -75,7 +75,7 @@ static BOOL CALLBACK findPanel(HWND hwnd,LPARAM data) {
 static void pump() {
     MSG msg;while(PeekMessage(&msg,nullptr,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessage(&msg);}
 }
-static void editor(vst_effect* e) {
+static void editor(vst_effect* e,bool changeMaster=false) {
     assert(e->flags&1);
     vst_rect* rect=nullptr;
     assert(dispatch(e,13,0,&rect) && rect && rect->right>=704 && rect->bottom>=470);
@@ -91,6 +91,12 @@ static void editor(vst_effect* e) {
         render(e,12);
         SendMessage(panel,WM_LBUTTONUP,0,MAKELPARAM(535,104));
         render(e,12);
+        if(changeMaster && pass==0){
+            SendMessage(panel,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(500,345));
+            SendMessage(panel,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(500,321));
+            SendMessage(panel,WM_LBUTTONUP,0,MAKELPARAM(500,321));
+            render(e,12);
+        }
         SendMessage(panel,WM_TIMER,1,0);UpdateWindow(panel);
         dispatch(e,19);pump();
         dispatch(e,15);pump();
@@ -121,48 +127,40 @@ int main(int argc,char** argv)
     assert(entry && GetProcAddress(dll,"main"));
     auto* a=open(entry,44100),*b=open(entry,48000);
     render(a,12);render(b,12);
-    send(a,0x90,60,100,4);
+    send(a,0x90,36,100,4);
     double aEnergy=render(a,60),bIdle=render(b,60);
     std::printf("A %.6f B idle %.6f\n",aEnergy,bIdle);
     assert(aEnergy>0.001 && bIdle<0.001);
-    send(a,0x80,60,0);
-    send(b,0x90,67,100,8);
+    send(a,0x80,36,0);
+    send(b,0x91,36,100,8);
     assert(render(b,60)>0.001);
-    send(b,0x80,67,0);
+    send(b,0x81,36,0);
     render(a,200);render(b,200);
-    // Generic host parameters: preset 34 and 22K on instance B only.
-    b->set_parameter(b,0,1.f/95.f);
-    b->set_parameter(b,1,0.5f);
-    render(b,20);
-    assert(std::fabs(b->get_parameter(b,0)-1.f/95.f)<0.001f);
-    assert(std::fabs(a->get_parameter(a,0))<0.001f);
-    send(b,0x90,60,100);assert(render(b,60)>0.001);
-    // Save during an active note. The reopened instance must be silent
-    // until receiving fresh MIDI; its saved preset and rate must survive.
-    auto stateA=save(a),stateB=save(b);
+    auto stateA=save(a);
+    editor(b,true);
+    auto stateB=save(b);
     assert(stateA!=stateB);
-    close(b);b=open(entry,48000);
-    restore(b,stateB);
-    assert(std::fabs(b->get_parameter(b,0)-1.f/95.f)<0.001f);
-    assert(std::fabs(b->get_parameter(b,1)-0.5f)<0.001f);
+    auto master=[](const std::vector<uint8_t>& state){
+        std::vector<uint8_t> raw;MashinaState::Params p;
+        assert(MashinaState::unpack(state.data(),state.size(),raw,p));
+        return mashina_read32(raw.data()+12);
+    };
+    assert(master(stateA)==700 && master(stateB)>700);
+    close(b);b=open(entry,48000);restore(b,stateB);
+    assert(master(save(b))==master(stateB));
     assert(render(b,60)<0.001);
-    send(b,0x90,60,100);assert(render(b,60)>0.001);send(b,0x80,60,0);
-    // Loading B's chunk into A or a bad chunk into B must not affect
-    // the other instance. Restore snapshots in reverse order.
+    send(b,0x91,37,100);assert(render(b,60)>0.001);
     restore(a,stateB);restore(b,stateA);
-    assert(std::fabs(a->get_parameter(a,0)-1.f/95.f)<0.001f);
-    assert(std::fabs(b->get_parameter(b,0))<0.001f);
+    assert(master(save(a))==master(stateB) && master(save(b))==master(stateA));
     auto bad=stateA;bad.back()^=1;
     assert(dispatch(a,24,bad.size(),bad.data())==0);
     assert(dispatch(a,24,1,bad.data())==0);
-    assert(std::fabs(a->get_parameter(a,0)-1.f/95.f)<0.001f);
+    assert(master(save(a))==master(stateB));
     restore(a,stateA);restore(b,stateB);
-    assert(std::fabs(a->get_parameter(a,0))<0.001f);
-    assert(std::fabs(b->get_parameter(b,0)-1.f/95.f)<0.001f);
-    send(a,0x90,60,100);assert(render(a,60)>0.001);send(a,0x80,60,0);
-    send(b,0x90,67,100);assert(render(b,60)>0.001);send(b,0x80,67,0);
+    send(a,0x90,36,100);assert(render(a,60)>0.001);
+    send(b,0x91,36,100);assert(render(b,60)>0.001);
     puts("PASS: native VST2 chunk save/restore, independent instances and malformed rejection");
     editor(a);
     close(a);close(b);FreeLibrary(dll);
-    puts("PASS: real x86 DLL, both entry points, two isolated instances, 44.1/48 kHz MIDI and audio");
+    puts("PASS: real x86 sampler DLL, two isolated instances, 44.1/48 kHz MIDI and audio");
 }

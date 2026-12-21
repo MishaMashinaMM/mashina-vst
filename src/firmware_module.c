@@ -1,117 +1,120 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * Host adapter for the pinned MASHINA firmware. No engine implementation is copied.
- * Compiled either as native C for the baseline probe or to wasm for per-instance AOT.
+ * Actual MASHINA DRUM SAMPLER emulator core, compiled to isolated AOT C.
+ * Only the desktop boot, file transfer and host snapshot adapters are new.
  */
 #define MASHINA_EMU_REFS 1
 #define MASHINA_EMU_LIB96 1
-#define MASHINA_SYNTH_ONLY 1
-#define MASHINA_FLAT_PROJECTS 1
-#ifndef FELUCCA_NO_SEQUENCER
+#define FELUCCA_UNIFIED_DRUMS 1
 #define FELUCCA_NO_SEQUENCER 1
-#endif
+#define UD_CLASSIC 1
+#define UD_VOICES 60
 #include "web/emu/felucca_web.c"
-
-/* Native GCC retains disabled legacy GEN references (as upstream melodic_factory_rate_test). */
-#ifndef __EMSCRIPTEN__
-project_store_t proj_slot[4];
-#endif
-
-EXPORT uint32_t mashina_init(void)
-{
-    web_nor_erase();
-    web_boot();
-    /* Finish the splash outside the DAW's audio callback. */
-    for (uint32_t i=0; i<180; ++i) web_render(1024);
-    if (!web_flat_storage_ready()) return 0;
-    /* Prototype intentionally exposes only T1; preserves real preset loading
-       and all engine/rate implementations, not the full six-track editor yet. */
-    for (uint32_t k=1; k<NTRK; ++k) trk[k].p[P_MUTE]=1;
-    trk[0].p[P_MUTE]=0;
-    return web_mpr_assign(0,32)==0;
-}
-EXPORT uint32_t mashina_preset(uint32_t slot)
-{
-    if (slot<33 || slot>128) return 0;
-    return web_mpr_assign(0,slot-1)==0;
-}
-EXPORT uint32_t mashina_rate(uint32_t mode)
-{
-    if (mode>RATE_11K) return 0;
-    return render_half_set(0,mode)!=0;
-}
-EXPORT void mashina_panic(void) { panic_all_req=1; }
-
-/* Versioned logical live record plus the instance's emulated NOR, not an
- * entire memory dump. This keeps saved slots and USER/FM6 banks, but never
- * retains voices, pointers, MIDI buffers or DSP history across DAW sessions. */
+#include "sampler_starter.h"
 #include "state_format.h"
-_Static_assert(sizeof nor==MASHINA_NOR_BYTES,"snapshot NOR geometry");
-_Static_assert(MASHINA_INNER_HEADER+sizeof nor+sizeof(persist_t)+FPC_MAX+1u<=MASHINA_STATE_MAX,"snapshot capacity");
+
+_Static_assert(MASHINA_MSB_MAX==MSB_MAX,"MSB1 geometry");
+_Static_assert(MASHINA_STATE_MAX>=MASHINA_INNER_HEADER+sizeof(persist_t)+MSB_MAX,"snapshot capacity");
 static uint8_t mashina_state_raw[MASHINA_STATE_MAX];
 EXPORT uint8_t *mashina_state_buffer(void){return mashina_state_raw;}
+EXPORT uint8_t *mashina_msb_buffer(void){return web_msb_file;}
 EXPORT uint32_t mashina_master_value(void){return web_master_adc;}
-EXPORT uint32_t mashina_state_capture(void)
-{
-    if(!web_flat_storage_ready())return 0;
-    const uint32_t n=flat_live_capture_unsaved();
-    if(!n || n>FPC_MAX+1u)return 0;
-    persist_t p=persist_saved;
-    settings_export(&p);
-    uint8_t *b=mashina_state_raw;
-    mashina_write32(b,MASHINA_INNER_MAGIC);
-    mashina_write32(b+4,sizeof nor);
-    mashina_write32(b+8,sizeof p);
-    mashina_write32(b+12,n);
-    mashina_write32(b+16,web_master_adc);
-    memcpy(b+MASHINA_INNER_HEADER,&p,sizeof p);
-    memcpy(b+MASHINA_INNER_HEADER+sizeof p,proj_wire_u.raw,n);
-    memcpy(b+MASHINA_INNER_HEADER+sizeof p+n,nor,sizeof nor);
-    return MASHINA_INNER_HEADER+sizeof p+n+sizeof nor;
+
+static void finish_boot(void){
+    for(uint32_t i=0;i<180;i++)web_render(1024);
+    ring_r=ring_w;ui.force=1;
 }
-EXPORT uint32_t mashina_state_restore(uint32_t size)
-{
-    const uint8_t *b=mashina_state_raw;
-    if(web_booted || size<MASHINA_INNER_HEADER || size>MASHINA_STATE_MAX ||
-       mashina_read32(b)!=MASHINA_INNER_MAGIC ||
-       mashina_read32(b+4)!=sizeof nor || mashina_read32(b+8)!=sizeof(persist_t))return 0;
-    const uint32_t n=mashina_read32(b+12),master=mashina_read32(b+16);
-    if(n>FPC_MAX+1u || master>1023u ||
-       size!=MASHINA_INNER_HEADER+sizeof(persist_t)+n+sizeof nor)return 0;
-    persist_t p;
-    memcpy(&p,b+MASHINA_INNER_HEADER,sizeof p);
-    if(p.magic!=PERSIST_MAGIC || p.lowcut>2u)return 0;
-    const uint8_t *live=b+MASHINA_INNER_HEADER+sizeof p;
-    uint32_t body;
-    if(!flat_live_wire_size(live,n,&body))return 0;
-    memcpy(nor,live+n,sizeof nor);
-    web_master_adc=master;
-    web_boot();
-    /* Finish the startup screen and initialize DSP before publishing the
-     * separately captured unsaved live performance. */
-    for(uint32_t i=0;i<180u;i++)web_render(1024);
-    if(!web_flat_storage_ready())return 0;
-    if(!settings_import(&p,sizeof p))return 0;
-    panel_init();
-    prefs_update();
-    persist_saved=p;persist_pending=0;
-    /* Keep every saved slot on the same validated codec path as FM1. */
-    for(uint32_t k=0;k<FLAT_PROJECT_COUNT;k++){
-        uint32_t len=0;
-        int rc=fpt_read(k,proj_wire_u.raw,sizeof proj_wire_u.raw,&len);
-        if(rc==FPT_EMPTY)continue;
-        fpc_meta_t m;
-        if(rc || fpt_decode(k,proj_wire_u.raw,len,&proj_scratch,&m))return 0;
+EXPORT uint32_t mashina_init(void){
+    web_nor_erase();
+    // Install exactly the upstream starter collection, before normal
+    // ownership-marker initialization so the firmware seeds STARTER KIT.
+    const uint32_t n=sizeof sampler_starter;
+    if(n>SMP_BANK_BYTES)return 0;
+    for(uint32_t off=0;off<n;){
+        uint32_t count=SMP_SECTOR-(off%SMP_SECTOR);
+        if(count>n-off)count=n-off;
+        memcpy(nor+smp_address(0,off),sampler_starter+off,count);
+        off+=count;
     }
-    if(flat_live_restore_unsaved(live,n))return 0;
-    master_boot();
-    as.saved=as.seen=autosave_sig();as.t=fm1_ms;
-    as.err=0;as.restore_enabled=!!(ui_prefs&PREF_RESTORE_ON);
-    /* No startup audio, stale note-on messages, or old editor input. */
-    panic_all_req=1;
-    for(uint32_t i=0;i<4u;i++)web_render(1024);
-    ring_r=ring_w;
-    ui.force=1;
+    web_boot();finish_boot();
+    return ud_layout_ready && ud_smp_bank.slot[0].len>0;
+}
+EXPORT void mashina_panic(void){panic_all_req=1;}
+
+/* Export the same portable bytes as the Web Library. Strip the SMP4
+ * internal sequence number; its CRC and the enclosing MSB CRC are rebuilt.
+ * No flash addresses, device credentials or transient voices in MSB1. */
+EXPORT uint32_t mashina_msb_capture(void){
+    if(!ud_layout_ready || udw.mode || udl_io || ud_store_req || ud_save_quiet)return 0;
+    uint8_t *b=web_msb_file,*s=b+MSB_SAMPLE_OFF;
+    memset(b,0,MSB_HEADER);
+    if(udw_read_record(UDW_CURRENT,0,b+MSB_HEADER))return 0;
+    uint32_t pos=MSB_HEADER+UDS_BYTES;
+    mashina_write32(b+24,ud_crc(b+MSB_HEADER,UDS_BYTES));
+    for(uint32_t k=0;k<UDL_SLOTS;k++,pos+=UDL_REC){
+        if(udw_read_record(UDW_KIT,k,b+pos) || !udl_record_valid(b+pos))return 0;
+        mashina_write32(b+28+4*k,ud_crc(b+pos,UDL_REC));
+    }
+    int bank=-1;
+    if(udw_smp_select(s,&bank))return 0;
+    const uint32_t n=SMP_HEADER+smp_get32(s+12);
+    if(n>SMP_BANK_BYTES || n<SMP_HEADER)return 0;
+    if(bank>=0){
+        const smp_io_t io={ud_smp_boot_read,0,0,0};
+        if(smp_read(&io,bank,SMP_HEADER,s+SMP_HEADER,n-SMP_HEADER))return 0;
+    }
+    smp_put32(s+8,0);
+    smp_put32(s+SMP_HEADER_CRC,ud_crc(s,SMP_HEADER_CRC));
+    memcpy(b,"MSB1",4);
+    mashina_write32(b+4,1);mashina_write32(b+8,UDS_BYTES);
+    mashina_write32(b+12,UDL_REC);mashina_write32(b+16,UDL_SLOTS);
+    mashina_write32(b+20,n);mashina_write32(b+60,ud_crc(s,n));
+    mashina_write32(b+68,ud_crc(b,68));
+    // The exact same preflight used before physical USB writes checks
+    // semantics, references, all checksums and total bounds.
+    uint32_t size=MSB_SAMPLE_OFF+n, crc;
+    uint8_t header[MSB_HEADER];web_msb_t v={size,0,UINT32_MAX};
+    return msb_preflight(web_msb_read,&v,size,header,&crc)==MSB_OK?size:0;
+}
+static uint32_t restore_msb(uint32_t size){
+    if(web_ud_msb_load(size,UINT32_MAX)!=MSB_OK)return 0;
+    master_boot();panic_all_req=1;
+    for(uint32_t i=0;i<4;i++)web_render(1024);
+    ring_r=ring_w;ui.force=1;
     return 1;
 }
+EXPORT uint32_t mashina_msb_restore(uint32_t size,uint32_t master){
+    if(web_booted || master>1023u || size<MSB_SAMPLE_OFF+SMP_HEADER || size>MSB_MAX ||
+       !msb_header_valid(web_msb_file,size))return 0;
+    web_master_adc=master;
+    return mashina_init() && restore_msb(size);
+}
 
-#include "mfb_module.h"
+/* DAW state = full MSB + the emulator's global settings and master ADC.
+ * No raw memory, audio pointers or active voices. */
+EXPORT uint32_t mashina_state_capture(void){
+    uint32_t n=mashina_msb_capture();if(!n)return 0;
+    persist_t p=persist_saved;settings_export(&p);
+    uint8_t *b=mashina_state_raw;
+    mashina_write32(b,MASHINA_INNER_MAGIC);
+    mashina_write32(b+4,sizeof p);mashina_write32(b+8,n);
+    mashina_write32(b+12,web_master_adc);mashina_write32(b+16,0);
+    memcpy(b+MASHINA_INNER_HEADER,&p,sizeof p);
+    memcpy(b+MASHINA_INNER_HEADER+sizeof p,web_msb_file,n);
+    return MASHINA_INNER_HEADER+sizeof p+n;
+}
+EXPORT uint32_t mashina_state_restore(uint32_t size){
+    const uint8_t *b=mashina_state_raw;
+    if(web_booted || size<MASHINA_INNER_HEADER+sizeof(persist_t) || size>MASHINA_STATE_MAX ||
+       mashina_read32(b)!=MASHINA_INNER_MAGIC || mashina_read32(b+4)!=sizeof(persist_t) ||
+       mashina_read32(b+16))return 0;
+    uint32_t n=mashina_read32(b+8),master=mashina_read32(b+12);
+    if(n>MSB_MAX || n<MSB_SAMPLE_OFF+SMP_HEADER || master>1023 ||
+       size!=MASHINA_INNER_HEADER+sizeof(persist_t)+n)return 0;
+    persist_t p;memcpy(&p,b+MASHINA_INNER_HEADER,sizeof p);
+    if(p.magic!=PERSIST_MAGIC || p.lowcut>2u)return 0;
+    memcpy(web_msb_file,b+MASHINA_INNER_HEADER+sizeof p,n);
+    web_master_adc=master;
+    if(!mashina_init() || !settings_import(&p,sizeof p))return 0;
+    panel_init();prefs_update();persist_saved=p;persist_pending=0;
+    return restore_msb(n);
+}

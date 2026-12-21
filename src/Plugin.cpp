@@ -14,8 +14,6 @@ START_NAMESPACE_DISTRHO
 class MashinaPlugin final : public Plugin {
     MashinaEngine* engine=nullptr;
     Resampler resampler;
-    std::atomic<unsigned> slot{33},rate{0};
-    unsigned loadedSlot=33,loadedRate=0;
     unsigned panelDelay=0, screenDelay=0;
     PanelBridge panel;
     std::mutex engineMutex, stateMutex;
@@ -56,7 +54,7 @@ class MashinaPlugin final : public Plugin {
         return true;
     }
 public:
-    MashinaPlugin():Plugin(2,0,0) {
+    MashinaPlugin():Plugin(0,0,0) {
         if(!isDummyInstance()) engine=mashina_engine_create();
         resampler.setRate(getSampleRate());
         if(engine)snapshot();
@@ -76,8 +74,6 @@ public:
             {
                 std::lock_guard<std::mutex> lock(engineMutex);
                 if(!engine)return 0;
-                p.slot=slot.load();p.rate=rate.load();
-                p.loadedSlot=loadedSlot;p.loadedRate=loadedRate;
                 n=mashina_engine_capture(engine,raw.data(),uint32_t(raw.size()));
             }
             std::vector<uint8_t> candidate;
@@ -102,8 +98,6 @@ public:
             {
                 std::lock_guard<std::mutex> lock(engineMutex);
                 old=engine;engine=next;
-                slot.store(p.slot);rate.store(p.rate);
-                loadedSlot=p.loadedSlot;loadedRate=p.loadedRate;
                 resampler.reset();panelDelay=screenDelay=0;
                 panel.clear();panel.releaseInputs.store(true);
                 panel.master.store(mashina_engine_master(next));
@@ -114,20 +108,20 @@ public:
             return 1;
         }catch(...){return 0;}
     }
-    bool exportMfb(std::vector<uint8_t>& bytes) {
+    bool exportMsb(std::vector<uint8_t>& bytes) {
         try {
             std::lock_guard<std::mutex> stateLock(stateMutex);
-            bytes.resize(MASHINA_MFB_MAX);
+            bytes.resize(MASHINA_MSB_MAX);
             uint32_t n;
             {
                 std::lock_guard<std::mutex> lock(engineMutex);
-                n=mashina_engine_export_mfb(engine,bytes.data(),uint32_t(bytes.size()));
+                n=mashina_engine_export_msb(engine,bytes.data(),uint32_t(bytes.size()));
             }
             bytes.resize(n);return n!=0;
         }catch(...){return false;}
     }
-    bool importMfb(const uint8_t* bytes,uint32_t size) {
-        if(!bytes || !size || size>MASHINA_MFB_MAX)return false;
+    bool importMsb(const uint8_t* bytes,uint32_t size) {
+        if(!bytes || !size || size>MASHINA_MSB_MAX)return false;
         try {
             std::lock_guard<std::mutex> stateLock(stateMutex);
             uint32_t master;
@@ -135,15 +129,12 @@ public:
                 std::lock_guard<std::mutex> lock(engineMutex);
                 master=mashina_engine_master(engine);
             }
-            MashinaEngine* next=mashina_engine_import_mfb(bytes,size,master);
+            MashinaEngine* next=mashina_engine_import_msb(bytes,size,master);
             if(!next)return false;
             MashinaEngine* old;
             {
                 std::lock_guard<std::mutex> lock(engineMutex);
                 old=engine;engine=next;
-                // MFB doesn't carry host-only parameter requests: preserve
-                // their controls without reapplying them over the live sound.
-                loadedSlot=slot.load();loadedRate=rate.load();
                 resampler.reset();panelDelay=screenDelay=0;
                 panel.clear();panel.releaseInputs.store(true);
                 panel.master.store(mashina_engine_master(next));
@@ -156,27 +147,11 @@ public:
     }
     ~MashinaPlugin() override { mashina_engine_destroy(engine); }
 protected:
-    const char* getLabel() const override {return "MASHINA";}
+    const char* getLabel() const override {return "MASHINA SAMPLER";}
     const char* getMaker() const override {return "Misha Mashina";}
     const char* getLicense() const override {return "GPL-3.0-only";}
     const char* getHomePage() const override {return DISTRHO_PLUGIN_URI;}
-    uint32_t getVersion() const override {return d_version(0,4,0);}
-    void initParameter(uint32_t i,Parameter& p) override {
-        p.hints=kParameterIsInteger|kParameterIsAutomatable;
-        if(i==0){
-            p.name="Factory preset";p.symbol="factory";p.ranges.min=33;p.ranges.max=128;p.ranges.def=33;
-        }else{
-            p.name="Synthesis rate";p.symbol="rate";p.ranges.min=0;p.ranges.max=2;p.ranges.def=0;
-        }
-    }
-    float getParameterValue(uint32_t i) const override {
-        return static_cast<float>(i==0?slot.load():rate.load());
-    }
-    void setParameterValue(uint32_t i,float v) override {
-        if(!std::isfinite(v))return;
-        if(i==0)slot.store(static_cast<unsigned>(std::lround(std::max(33.f,std::min(128.f,v)))));
-        if(i==1)rate.store(static_cast<unsigned>(std::lround(std::max(0.f,std::min(2.f,v)))));
-    }
+    uint32_t getVersion() const override {return d_version(0,1,0);}
     void activate() override {std::lock_guard<std::mutex> lock(engineMutex);resampler.reset();mashina_engine_panic(engine);}
     void deactivate() override {std::lock_guard<std::mutex> lock(engineMutex);mashina_engine_panic(engine);}
     void sampleRateChanged(double sr) override {std::lock_guard<std::mutex> lock(engineMutex);resampler.setRate(sr);}
@@ -193,10 +168,6 @@ protected:
         if(audioInterrupted.exchange(false,std::memory_order_acq_rel)){
             mashina_engine_panic(engine);resampler.reset();
         }
-        const auto s=slot.load();
-        if(s!=loadedSlot && mashina_engine_preset(engine,s)) loadedSlot=s;
-        const auto q=rate.load();
-        if(q!=loadedRate && mashina_engine_rate(engine,q)) loadedRate=q;
         uint32_t cursor=0;
         auto render=[&](uint32_t end) {
             end=std::max(cursor,std::min(end,frames));
@@ -230,11 +201,11 @@ intptr_t mashinaGetChunk(void* instance,void* ptr) {
 intptr_t mashinaSetChunk(void* instance,intptr_t size,const void* ptr) {
     return instance?static_cast<MashinaPlugin*>(static_cast<Plugin*>(instance))->setChunk(size,ptr):0;
 }
-bool mashinaExportMfb(void* instance,std::vector<uint8_t>& bytes) {
-    return instance && static_cast<MashinaPlugin*>(static_cast<Plugin*>(instance))->exportMfb(bytes);
+bool mashinaExportMsb(void* instance,std::vector<uint8_t>& bytes) {
+    return instance && static_cast<MashinaPlugin*>(static_cast<Plugin*>(instance))->exportMsb(bytes);
 }
-bool mashinaImportMfb(void* instance,const uint8_t* bytes,uint32_t size) {
-    return instance && static_cast<MashinaPlugin*>(static_cast<Plugin*>(instance))->importMfb(bytes,size);
+bool mashinaImportMsb(void* instance,const uint8_t* bytes,uint32_t size) {
+    return instance && static_cast<MashinaPlugin*>(static_cast<Plugin*>(instance))->importMsb(bytes,size);
 }
 Plugin* createPlugin(){return new MashinaPlugin();}
 END_NAMESPACE_DISTRHO
