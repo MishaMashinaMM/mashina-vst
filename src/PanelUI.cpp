@@ -2,17 +2,23 @@
 #include "DistrhoUI.hpp"
 #include "Window.hpp"
 #include "Panel.hpp"
+#include "state_format.h"
+#include <vector>
+#include <string>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
 #include <windowsx.h>
+#include <commdlg.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 START_NAMESPACE_DISTRHO
 PanelBridge* getMashinaPanel(void* instance);
+bool mashinaExportMfb(void*,std::vector<uint8_t>&);
+bool mashinaImportMfb(void*,const uint8_t*,uint32_t);
 
 namespace {
 constexpr int W=704,H=470;
@@ -22,6 +28,41 @@ const char* encoderNames[]={"SELECT","ALGO","PRESET","K1","K2","K3","K4","MASTER
 const int whiteKeys[]={0,2,4,6,7,9,11,12,14,16,18,19,21,23,24,26};
 const char* noteNames[]={"F","F#","G","G#","A","A#","B","C","C#","D","D#","E"};
 RECT box(int x,int y,int w,int h){return RECT{x,y,x+w,y+h};}
+RECT importRect(){return box(430,12,125,31);}
+RECT exportRect(){return box(561,12,125,31);}
+bool chooseMfb(HWND owner,bool save,wchar_t (&path)[32768]) {
+    OPENFILENAMEW of{};of.lStructSize=sizeof(of);of.hwndOwner=owner;
+    of.lpstrFilter=L"MASHINA backup (*.MFB)\0*.MFB\0All files\0*.*\0\0";
+    of.lpstrFile=path;of.nMaxFile=32768;of.lpstrDefExt=L"MFB";
+    of.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_PATHMUSTEXIST|
+             (save?OFN_OVERWRITEPROMPT:OFN_FILEMUSTEXIST);
+    return save?GetSaveFileNameW(&of)!=FALSE:GetOpenFileNameW(&of)!=FALSE;
+}
+bool readMfb(const wchar_t* path,std::vector<uint8_t>& data) {
+    HANDLE h=CreateFileW(path,GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(h==INVALID_HANDLE_VALUE)return false;
+    LARGE_INTEGER size{};
+    bool ok=GetFileSizeEx(h,&size) && size.QuadPart>=508 && size.QuadPart<=MASHINA_MFB_MAX;
+    if(ok) {
+        try {data.resize(static_cast<size_t>(size.QuadPart));}
+        catch(...){CloseHandle(h);return false;}
+        DWORD got=0;
+        ok=ReadFile(h,data.data(),DWORD(data.size()),&got,nullptr) && got==data.size();
+    }
+    CloseHandle(h);return ok;
+}
+bool writeMfb(const wchar_t* path,const std::vector<uint8_t>& data) {
+    // Never truncate an existing good backup if writing the new file fails.
+    std::wstring temp=std::wstring(path)+L".tmp-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount());
+    HANDLE h=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(h==INVALID_HANDLE_VALUE)return false;
+    DWORD wrote=0;
+    bool ok=WriteFile(h,data.data(),DWORD(data.size()),&wrote,nullptr) && wrote==data.size() && FlushFileBuffers(h);
+    CloseHandle(h);
+    if(ok)ok=MoveFileExW(temp.c_str(),path,MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)!=FALSE;
+    if(!ok)DeleteFileW(temp.c_str());
+    return ok;
+}
 RECT buttonRect(int i) {
     if(i>=12)return box(430+(i-12)*124,258,116,31);
     return box(430+(i%3)*86,58+(i/3)*36,80,30);
@@ -67,6 +108,21 @@ class MashinaUI final : public UI {
         drag=-1;carry=0;
     }
     void releaseAll() {release();if(latched){latched=0;buttons();}}
+    void transfer(bool save) {
+        releaseAll();
+        wchar_t path[32768]={};
+        if(!chooseMfb(window,save,path))return;
+        if(!save && MessageBoxW(window,L"Replace this MASHINA instance's full performance, 32 USER presets, 27 projects and settings?\n\nExport a backup first if you want to keep the current state.",L"Import MASHINA backup",MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)!=IDYES)return;
+        bool ok=false;
+        try {
+            std::vector<uint8_t> bytes;
+            if(save)ok=mashinaExportMfb(getPluginInstancePointer(),bytes) && writeMfb(path,bytes);
+            else ok=readMfb(path,bytes) && mashinaImportMfb(getPluginInstancePointer(),bytes.data(),uint32_t(bytes.size()));
+        }catch(...){ok=false;}
+        MessageBoxW(window,ok?(save?L"MFB backup exported.":L"MFB backup imported into this instance."):
+                    (save?L"Export failed. Check the saved USER sounds and destination path.":L"Import failed. The previous synthesizer state has been retained."),
+                    L"MASHINA",MB_OK|(ok?MB_ICONINFORMATION:MB_ICONERROR));
+    }
     void turn(int i,int n) {
         if(!n)return;
         if(i==7) {
@@ -89,7 +145,8 @@ class MashinaUI final : public UI {
         HGDIOBJ original=SelectObject(dc,titleFont);
         label(dc,box(16,10,320,33),"MASHINA",orange,DT_LEFT);
         SelectObject(dc,font);
-        label(dc,box(430,13,256,30),"FM1  /  VST2",RGB(145,146,150),DT_RIGHT);
+        fill(dc,importRect(),RGB(41,43,47));label(dc,importRect(),"IMPORT MFB",orange);
+        fill(dc,exportRect(),RGB(41,43,47));label(dc,exportRect(),"EXPORT MFB",orange);
         fill(dc,box(116,49,308,256),RGB(7,8,9));
         // LCD is 240x240; scale uniformly, preserving actual firmware pixels.
         BITMAPINFO bmi{};bmi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
@@ -158,6 +215,8 @@ class MashinaUI final : public UI {
             InvalidateRect(hwnd,nullptr,FALSE);return 0;
         case WM_LBUTTONDOWN:{
             SetFocus(hwnd);
+            if(hit(importRect(),p)){transfer(false);return 0;}
+            if(hit(exportRect(),p)){transfer(true);return 0;}
             for(int i=0;i<14;++i)if(hit(buttonRect(i),p)) {
                 const uint32_t bit=1u<<i;
                 if(latched&bit){latched&=~bit;buttons();}

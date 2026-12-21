@@ -4,6 +4,35 @@ This branch is an independent, staged port of **MASHINA v1.0** for a native
 32-bit Windows VST 2.4-compatible instrument. It neither changes nor replaces
 the x64 VST3/CLAP prototype on `dev/initial-vst3-build`.
 
+## Milestone 4: FM1 ↔ VST complete .MFB transfer (0.4.0)
+
+The editor's top bar has **IMPORT MFB** and **EXPORT MFB**. Those native Windows
+file dialogs transfer the same MFB1 full-device format as the firmware's Web
+Library: 32 USER presets (including FM6 sidecars), 27 projects, PER6 global
+settings and the FPC1 unsaved live performance. Empty slots are part of the
+backup. Export captures the current edits without MASHINA SAVE.
+
+- VST to FM1: export a named .MFB file, put it in the MASHINA directory on a
+  FAT32 USB stick, then restore via the FM1 GLO → SYSTEM → USB STORAGE menu
+  using powered USB OTG.
+- FM1 to VST: in FM1 Web Library BACKUP, save a complete device backup and
+  export it as .MFB. In the specific VST instance, click IMPORT MFB and choose
+  the file. Confirmation explains that its entire musical bank will be replaced.
+- The plugin uses the real firmware MFB two-pass validator and commit code
+  in a new isolated module. A failed import leaves the prior instance intact.
+  Export uses a temporary file and only replaces the selected destination
+  after the complete backup was written.
+- The actual Web Library JavaScript encoder produces byte-for-byte identical
+  backups in CI. Native tests include empty slots, corrupt input and distinct
+  saved/unsaved audio settings; Windows tests use the real AOT module.
+- MFB is a complete backup, not an individual preset or project. It does not
+  carry the analog MASTER pot position, factory sounds supplied by firmware,
+  FL Studio automation or transient notes/effect tails. Import preserves
+  the VST's local master level; the FM1's physical master pot remains independent.
+- Compatible with the exact pinned MASHINA firmware's MFB1/FPC1/PER6 layouts.
+  Test on the actual FM1 before relying on a backup, and keep a separate
+  known-good original. Other FM1 firmwares and legacy formats are not accepted.
+
 ## Milestone 3: independent DAW project state (0.3.0)
 
 - Standard VST2 binary state chunks. FL Studio saves the instance's live
@@ -23,7 +52,7 @@ the x64 VST3/CLAP prototype on `dev/initial-vst3-build`.
   values. Complete automation synchronization is a later milestone.
 - DAW snapshots use a new private VST state format tied to the pinned firmware.
   It is **not** the FM1 .MFB format. Import/export of compatible standalone
-  files and migrations for future firmware formats are not yet implemented.
+  files are covered by milestone 4; migrations for future firmware formats are not yet implemented.
 
 Test on FL Studio 9: add two MASHINA channels, select distinct factory sounds,
 edit a parameter or mute/unmute a track, and save the FLP without pressing
@@ -77,7 +106,7 @@ The candidate artifact is uploaded before Windows smoke testing solely to transf
 3. Full runtime state and project persistence: now implemented; verify actual FL Studio 9 save/reopen with two or more synth instances before relying on it.
 4. Refine the native editor and host parameter synchronization. Publish all synthesis, mixer, effects, EQ, modulation and macro controls; remove or disable physical-device-only functions.
 5. Six tracks, MIDI channels/layers/splits/zones and rate fallback. Compare with the same firmware presets and test dense chords.
-6. USER banks, all 27 projects, and compatible preset/project/MFB import/export. Reuse the firmware's validation/codec paths rather than inventing a new device backup format.
+6. USER banks and all 27 projects: full .MFB import/export implemented in milestone 4. Individual preset/project file transfer remains planned.
 7. Host automation, high-quality sample conversion, offline rendering, timing and stress validation. Finalize ZIP and install instructions after testing on FL Studio 9/Windows 10.
 
 Build provenance and licensing: [PROVENANCE.md](PROVENANCE.md).

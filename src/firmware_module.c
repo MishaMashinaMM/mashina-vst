@@ -113,3 +113,5 @@ EXPORT uint32_t mashina_state_restore(uint32_t size)
     ui.force=1;
     return 1;
 }
+
+#include "mfb_module.h"

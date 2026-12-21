@@ -44,6 +44,11 @@ jobs:
           build/native-state restore build/native-state.bin
           g++ -std=c++11 -O2 -Wall -Wextra tests/state_packet.cpp -o build/state-packet
           build/state-packet build/native-state.bin
+          build/native-state mfb-save build/vst.MFB
+          node tests/mfb_web_roundtrip.mjs deps/firmware build/vst.MFB build/web.MFB build/sparse.MFB
+          build/native-state mfb-restore build/web.MFB
+          build/native-state mfb-sparse build/sparse.MFB
+          build/native-state mfb-bad build/web.MFB
           g++ -std=c++11 -O2 -Wall -Wextra tests/resampler.cpp -o build/resampler-test
           build/resampler-test
           cd deps/firmware
@@ -88,6 +93,9 @@ jobs:
           # Independent Windows host smoke: no host SDK or plugin editor dependency.
           i686-w64-mingw32-g++-posix -std=c++11 -O2 -static -static-libgcc -static-libstdc++ \
             -Ideps/dpf/distrho/src tests/windows_smoke.cpp -o dist/windows-smoke.exe
+          i686-w64-mingw32-gcc-posix -std=gnu11 -O2 -static -static-libgcc \
+            -Isrc tests/windows_transfer.c build/aot/*.o -lm -o dist/windows-transfer.exe
+          cp build/web.MFB dist/test-transfer.MFB
       - name: Collect notices and corresponding source
         run: |
           mkdir -p dist/licenses
@@ -138,10 +146,12 @@ jobs:
         run: |
           & .\dist\windows-smoke.exe (Resolve-Path .\dist\MASHINA.dll).Path
           if ($LASTEXITCODE -ne 0) { throw "Windows x86 smoke failed: $LASTEXITCODE" }
+          & .\dist\windows-transfer.exe (Resolve-Path .\dist\test-transfer.MFB).Path
+          if ($LASTEXITCODE -ne 0) { throw "Windows x86 MFB transfer failed: $LASTEXITCODE" }
       - name: Package tested DLL and source
         shell: pwsh
         run: |
-          Remove-Item dist/windows-smoke.exe
+          Remove-Item dist/windows-smoke.exe, dist/windows-transfer.exe, dist/test-transfer.MFB
           Compress-Archive -Path dist/* -DestinationPath mashina-fl9-vst2-x86-prototype.zip
       - uses: actions/upload-artifact@v4
         with:

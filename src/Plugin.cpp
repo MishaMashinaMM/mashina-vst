@@ -114,13 +114,53 @@ public:
             return 1;
         }catch(...){return 0;}
     }
+    bool exportMfb(std::vector<uint8_t>& bytes) {
+        try {
+            std::lock_guard<std::mutex> stateLock(stateMutex);
+            bytes.resize(MASHINA_MFB_MAX);
+            uint32_t n;
+            {
+                std::lock_guard<std::mutex> lock(engineMutex);
+                n=mashina_engine_export_mfb(engine,bytes.data(),uint32_t(bytes.size()));
+            }
+            bytes.resize(n);return n!=0;
+        }catch(...){return false;}
+    }
+    bool importMfb(const uint8_t* bytes,uint32_t size) {
+        if(!bytes || !size || size>MASHINA_MFB_MAX)return false;
+        try {
+            std::lock_guard<std::mutex> stateLock(stateMutex);
+            uint32_t master;
+            {
+                std::lock_guard<std::mutex> lock(engineMutex);
+                master=mashina_engine_master(engine);
+            }
+            MashinaEngine* next=mashina_engine_import_mfb(bytes,size,master);
+            if(!next)return false;
+            MashinaEngine* old;
+            {
+                std::lock_guard<std::mutex> lock(engineMutex);
+                old=engine;engine=next;
+                // MFB doesn't carry host-only parameter requests: preserve
+                // their controls without reapplying them over the live sound.
+                loadedSlot=slot.load();loadedRate=rate.load();
+                resampler.reset();panelDelay=screenDelay=0;
+                panel.clear();panel.releaseInputs.store(true);
+                panel.master.store(mashina_engine_master(next));
+                resetScreen=true;snapshot();
+                panel.generation.fetch_add(1,std::memory_order_release);
+            }
+            mashina_engine_destroy(old);
+            return true;
+        }catch(...){return false;}
+    }
     ~MashinaPlugin() override { mashina_engine_destroy(engine); }
 protected:
     const char* getLabel() const override {return "MASHINA";}
     const char* getMaker() const override {return "Misha Mashina";}
     const char* getLicense() const override {return "GPL-3.0-only";}
     const char* getHomePage() const override {return DISTRHO_PLUGIN_URI;}
-    uint32_t getVersion() const override {return d_version(0,3,0);}
+    uint32_t getVersion() const override {return d_version(0,4,0);}
     void initParameter(uint32_t i,Parameter& p) override {
         p.hints=kParameterIsInteger|kParameterIsAutomatable;
         if(i==0){
@@ -189,6 +229,12 @@ intptr_t mashinaGetChunk(void* instance,void* ptr) {
 }
 intptr_t mashinaSetChunk(void* instance,intptr_t size,const void* ptr) {
     return instance?static_cast<MashinaPlugin*>(static_cast<Plugin*>(instance))->setChunk(size,ptr):0;
+}
+bool mashinaExportMfb(void* instance,std::vector<uint8_t>& bytes) {
+    return instance && static_cast<MashinaPlugin*>(static_cast<Plugin*>(instance))->exportMfb(bytes);
+}
+bool mashinaImportMfb(void* instance,const uint8_t* bytes,uint32_t size) {
+    return instance && static_cast<MashinaPlugin*>(static_cast<Plugin*>(instance))->importMfb(bytes,size);
 }
 Plugin* createPlugin(){return new MashinaPlugin();}
 END_NAMESPACE_DISTRHO

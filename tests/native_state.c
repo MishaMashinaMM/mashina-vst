@@ -43,22 +43,33 @@ static void setup(void) {
 }
 int main(int argc,char** argv) {
     assert(argc==3);
-    if(!strcmp(argv[1],"save")){
-        setup();uint32_t n=mashina_state_capture();assert(n>0);
-        FILE* f=fopen(argv[2],"wb");assert(f);assert(fwrite(mashina_state_raw,1,n,f)==n);fclose(f);
+    if(!strcmp(argv[1],"save") || !strcmp(argv[1],"mfb-save")){
+        setup();int mfb=!strcmp(argv[1],"mfb-save");
+        uint32_t n=mfb?mashina_mfb_capture():mashina_state_capture();assert(n>0);
+        FILE* f=fopen(argv[2],"wb");assert(f);assert(fwrite(mfb?mashina_mfb_raw:mashina_state_raw,1,n,f)==n);fclose(f);
         printf("PASS: captured all 27 projects, 32 FM6 USER presets, six active tracks and unsaved edits (%u bytes)\n",n);
         return 0;
     }
     FILE* f=fopen(argv[2],"rb");assert(f);
-    size_t n=fread(mashina_state_raw,1,sizeof mashina_state_raw,f);
+    int mfb=strncmp(argv[1],"mfb-",4)==0;
+    int sparse=!strcmp(argv[1],"mfb-sparse");
+    size_t n=fread(mfb?mashina_mfb_raw:mashina_state_raw,1,mfb?sizeof mashina_mfb_raw:sizeof mashina_state_raw,f);
     assert(feof(f));fclose(f);
-    assert(!mashina_state_restore(1)); // bounded, non-destructive failure
-    assert(mashina_state_restore((uint32_t)n));
+    if(!strcmp(argv[1],"mfb-bad")){
+        mashina_mfb_raw[n-1]^=1;
+        assert(!mashina_mfb_restore((uint32_t)n,777));
+        puts("PASS: firmware restore rejected corrupted MFB");return 0;
+    }
+    if(mfb)assert(mashina_mfb_restore((uint32_t)n,777));
+    else {
+        assert(!mashina_state_restore(1));
+        assert(mashina_state_restore((uint32_t)n));
+    }
     assert(proj_cur==26 && song.sel==5);
     assert(trk[0].p[P_ATK]==63 && trk[5].p[P_ATK]==42);
     assert(global_eq_on && global_eq_gain[0]==7);
     assert(render_half_request[0]==RATE_11K && render_rate_fallback==RATE_FB_OFF);
-    assert(web_master_adc==333);
+    assert(web_master_adc==(mfb?777u:333u));
     for(uint32_t k=0;k<NTRK;k++) {
         assert(trk[k].p[P_MUTE]==(k==2));
         assert(midi_rx[k]==k+2 && midi_fixed_vel[k]==71+k);
@@ -66,6 +77,7 @@ int main(int argc,char** argv) {
         assert(midi_zone[k][Z_VEL_MIN]==10+k && midi_zone[k][Z_VEL_MAX]==100+k);
     }
     for(uint32_t k=0;k<UP_SLOTS;k++) {
+        if(sparse && k==0){assert(!up_used(k));continue;}
         char name[13],expected[13];up_name(k,name);
         snprintf(expected,sizeof expected,"USER%02u",k+1);
         assert(up_used(k) && !strcmp(name,expected));
@@ -73,6 +85,7 @@ int main(int argc,char** argv) {
         uint8_t pk[FM6_PACKED];assert(upf_get(k,pk)==0);
     }
     for(uint32_t k=0;k<FLAT_PROJECT_COUNT;k++) {
+        if(sparse && k==0){assert(!flat_live_name(k,(char[13]){0}));continue;}
         char name[13],expected[13];assert(flat_live_name(k,name));
         snprintf(expected,sizeof expected,"PROJECT%02u",k+1);assert(!strcmp(name,expected));
         assert(!flat_live_load(k) && trk[0].p[P_ATK]==(int16_t)(k+1));

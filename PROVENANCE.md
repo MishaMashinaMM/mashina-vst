@@ -45,3 +45,5 @@ Links:
 - https://forums.steinberg.net/t/vst-2-sdk-discontinued/201774
 
 FL9 milestone 3 also patches only the pinned DPF VST2 get/set chunk dispatch via `scripts/patch_dpf.py`, using the bounded MASHINA-specific binary state packet. The supplied source archive includes the patched wrapper. The VST3 branch is unchanged.
+
+Milestone 4 directly includes the pinned firmware `editor_backup.c`, `usb_full_restore.c` and MFB1 framing in the isolated module. Export follows the actual Web Library CAPTURE_USER / FPC1 / PER6 wire bytes, tested against the unmodified Web Library JavaScript encoder. Hardware USB/MIDI transport is not compiled for these entry points.
