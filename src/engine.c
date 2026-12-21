@@ -4,6 +4,7 @@
  */
 #include "engine.h"
 #include "mashina.h"
+#include "wasm-rt-exceptions.h"
 #include "wasm-rt-impl.h"
 #include <stdlib.h>
 #include <string.h>

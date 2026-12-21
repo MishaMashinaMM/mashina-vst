@@ -25,7 +25,7 @@ protected:
     const char* getHomePage() const override {return DISTRHO_PLUGIN_URI;}
     uint32_t getVersion() const override {return d_version(0,1,0);}
     void initParameter(uint32_t i,Parameter& p) override {
-        p.hints=kParameterIsInteger;
+        p.hints=kParameterIsInteger|kParameterIsAutomatable;
         if(i==0){
             p.name="Factory preset";p.symbol="factory";p.ranges.min=33;p.ranges.max=128;p.ranges.def=33;
         }else{
@@ -53,7 +53,7 @@ protected:
         if(q!=loadedRate && mashina_engine_rate(engine,q)) loadedRate=q;
         uint32_t cursor=0;
         auto render=[&](uint32_t end) {
-            if(end<cursor)end=cursor;end=std::min(end,frames);
+            end=std::max(cursor,std::min(end,frames));
             if(!resampler.render(out[0]+cursor,out[1]+cursor,end-cursor,
               [&](float* l,float* r,uint32_t n){return mashina_engine_render(engine,l,r,n);})) {
                 std::fill(out[0]+cursor,out[0]+frames,0.f);

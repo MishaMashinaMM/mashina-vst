@@ -61,7 +61,7 @@ jobs:
           node -e 'const fs=require("fs"); const m=new WebAssembly.Module(fs.readFileSync("build/aot/mashina.wasm")); const imports=WebAssembly.Module.imports(m); if(imports.length) throw Error(JSON.stringify(imports));'
           build/wabt/wasm2c -n mashina build/aot/mashina.wasm -o build/aot/mashina.c
           # x86 has no 8 GiB guard-page address space. Use explicit checked memory.
-          for source in build/aot/mashina.c deps/wabt/wasm2c/wasm-rt-impl.c deps/wabt/wasm2c/wasm-rt-mem-impl.c src/engine.c; do
+          for source in build/aot/mashina.c deps/wabt/wasm2c/wasm-rt-impl.c deps/wabt/wasm2c/wasm-rt-mem-impl.c deps/wabt/wasm2c/wasm-rt-exceptions-impl.c src/engine.c; do
             i686-w64-mingw32-gcc-posix -O2 -std=gnu11 -msse2 -mfpmath=sse -ffp-contract=off \
               -fno-optimize-sibling-calls -frounding-math -fsignaling-nans -DWASM_RT_USE_MMAP=0 \
               -Ibuild/aot -Ideps/wabt/wasm2c -Isrc -c "$source" -o "build/aot/$(basename "$source" .c).o"
