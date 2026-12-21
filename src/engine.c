@@ -12,18 +12,50 @@ struct MashinaEngine {
     w2c_mashina module;
     int ready;
 };
-MashinaEngine* mashina_engine_create(void)
+static uint8_t* state_data(MashinaEngine* e,uint32_t len)
+{
+    uint32_t addr=w2c_mashina_mashina_state_buffer(&e->module);
+    wasm_rt_memory_t* mem=w2c_mashina_memory(&e->module);
+    if(len>MASHINA_STATE_MAX || addr>mem->size || len>mem->size-addr)return NULL;
+    return mem->data+addr;
+}
+static MashinaEngine* create_engine(const uint8_t* state,uint32_t len)
 {
     MashinaEngine *e=calloc(1,sizeof *e);
-    if (!e) return NULL;
+    if(!e)return NULL;
     wasm_rt_init();
-    if (wasm_rt_impl_try()) { free(e); return NULL; }
-    wasm2c_mashina_instantiate(&e->module);
-    if (!w2c_mashina_mashina_init(&e->module)) {
-        wasm2c_mashina_free(&e->module); free(e); return NULL;
+    if(wasm_rt_impl_try()) {
+        if(e->ready)wasm2c_mashina_free(&e->module);
+        free(e);return NULL;
     }
+    wasm2c_mashina_instantiate(&e->module);
     e->ready=1;
+    int ok;
+    if(state) {
+        uint8_t* dest=state_data(e,len);
+        if(dest)memcpy(dest,state,len);
+        ok=dest && w2c_mashina_mashina_state_restore(&e->module,len);
+    }else ok=w2c_mashina_mashina_init(&e->module);
+    if(!ok){wasm2c_mashina_free(&e->module);free(e);return NULL;}
     return e;
+}
+MashinaEngine* mashina_engine_create(void){return create_engine(NULL,0);}
+MashinaEngine* mashina_engine_restore(const uint8_t* data,uint32_t len)
+{return data && len && len<=MASHINA_STATE_MAX ? create_engine(data,len) : NULL;}
+uint32_t mashina_engine_capture(MashinaEngine* e,uint8_t* dest,uint32_t cap)
+{
+    if(!e || !e->ready || !dest)return 0;
+    if(wasm_rt_impl_try()){e->ready=0;return 0;}
+    uint32_t n=w2c_mashina_mashina_state_capture(&e->module);
+    uint8_t* src=state_data(e,n);
+    if(!src || !n || n>cap)return 0;
+    memcpy(dest,src,n);return n;
+}
+uint32_t mashina_engine_master(MashinaEngine* e)
+{
+    if(!e || !e->ready)return 700;
+    if(wasm_rt_impl_try()){e->ready=0;return 700;}
+    return w2c_mashina_mashina_master_value(&e->module);
 }
 void mashina_engine_destroy(MashinaEngine* e)
 {

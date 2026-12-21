@@ -49,6 +49,7 @@ class MashinaUI final : public UI {
     uint32_t rgb[240*240]{};
     uint32_t latched=0, momentary=0, keyMask=0;
     int drag=-1,lastY=0,carry=0,master=700;
+    unsigned generation=0;
     static LRESULT CALLBACK route(HWND hwnd,UINT msg,WPARAM w,LPARAM l) {
         auto* self=reinterpret_cast<MashinaUI*>(GetWindowLongPtr(hwnd,GWLP_USERDATA));
         return self?self->message(hwnd,msg,w,l):DefWindowProc(hwnd,msg,w,l);
@@ -145,7 +146,15 @@ class MashinaUI final : public UI {
             if(bitmap)DeleteObject(bitmap);if(mem)DeleteDC(mem);EndPaint(hwnd,&ps);return 0;
         }
         case WM_TIMER:
-            if(bridge)bridge->copy(frame);
+            if(bridge) {
+                unsigned g=bridge->generation.load(std::memory_order_acquire);
+                if(generation!=g) {
+                    generation=g;master=bridge->master.load();
+                    latched=momentary=keyMask=0;drag=-1;carry=0;
+                    if(GetCapture()==hwnd)ReleaseCapture();
+                }
+                bridge->copy(frame);
+            }
             InvalidateRect(hwnd,nullptr,FALSE);return 0;
         case WM_LBUTTONDOWN:{
             SetFocus(hwnd);
@@ -196,7 +205,7 @@ public:
         if(!window)return;
         SetWindowLongPtr(window,GWLP_USERDATA,reinterpret_cast<LONG_PTR>(this));
         previous=reinterpret_cast<WNDPROC>(SetWindowLongPtr(window,GWLP_WNDPROC,reinterpret_cast<LONG_PTR>(&route)));
-        if(bridge){bridge->copy(frame);master=bridge->master.load();bridge->visible.store(true);}
+        if(bridge){bridge->copy(frame);master=bridge->master.load();generation=bridge->generation.load();bridge->visible.store(true);}
         SetTimer(window,1,33,nullptr);
     }
     ~MashinaUI() override {

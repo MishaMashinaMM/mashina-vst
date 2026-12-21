@@ -4,6 +4,33 @@ This branch is an independent, staged port of **MASHINA v1.0** for a native
 32-bit Windows VST 2.4-compatible instrument. It neither changes nor replaces
 the x64 VST3/CLAP prototype on `dev/initial-vst3-build`.
 
+## Milestone 3: independent DAW project state (0.3.0)
+
+- Standard VST2 binary state chunks. FL Studio saves the instance's live
+  six-track FPC1 performance (including **unsaved** sound/routing edits),
+  current PER6 preferences, master level and complete instance-local virtual
+  NOR (all 32 USER presets, FM6 data and 27 project slots).
+- Bounded, versioned and checksummed RLE compression; malformed/truncated
+  chunks are rejected before replacing the current engine. No raw DSP-memory
+  dump, shared files or physical FM1. Active voices, held controls, momentary
+  solo and effects tails intentionally start clean after recall.
+- Each instance owns its own engine, chunk and editor. Restore builds a new
+  isolated engine and swaps it under a short lock; audio never waits for
+  compression or restoring another instance. A coincident host save can
+  briefly skip a buffer, and the next block releases potentially missed notes.
+- Two generic host parameters are preserved without overwriting unsaved
+  sound edits from the firmware UI, even when they differ from their displayed
+  values. Complete automation synchronization is a later milestone.
+- DAW snapshots use a new private VST state format tied to the pinned firmware.
+  It is **not** the FM1 .MFB format. Import/export of compatible standalone
+  files and migrations for future firmware formats are not yet implemented.
+
+Test on FL Studio 9: add two MASHINA channels, select distinct factory sounds,
+edit a parameter or mute/unmute a track, and save the FLP without pressing
+MASHINA SAVE. Close FL Studio completely, reopen the FLP, and check both
+instances' independent LCD, sounds, rate, mixer, and saved USER/project slots.
+Use a copy of an important FLP until actual FL9 state recall is validated.
+
 ## Milestone 2: firmware panel prototype (0.2.0)
 
 The native Win32 editor draws the real 240 × 240 firmware LCD, exposes all
@@ -19,9 +46,8 @@ processing while stopped, disable smart disable or start playback to service
 the panel's input queue. The generic host parameters remain independent
 track-1 control requests and are not yet synchronized back from the panel.
 Opening the panel does not itself change presets or activate additional tracks.
-Verify six-track editing and routing manually; complete DAW state, compatible
-file import/export and persisted USER/project storage have not yet been implemented.
-Do not rely on this build to preserve unsaved patches after closing the DAW.
+Verify six-track editing and routing manually; complete DAW state was not yet implemented in 0.2.0 (see milestone 3). Compatible
+standalone file import/export remains planned.
 
 ## Milestone 1: playback prototype (0.1.0)
 
@@ -48,7 +74,7 @@ The candidate artifact is uploaded before Windows smoke testing solely to transf
 
 1. Audio baseline: Win32 DLL detection, stable MIDI playback and instance isolation. Test all 10 engines and three quality modes; measure latency and CPU under sustained load, including multiple instances.
 2. Native editor prototype (LCD and panel controls): confirm it opens in FL Studio 9 and the real firmware menus respond.
-3. Full runtime state and project persistence: encode bounded, versioned snapshots combining NOR contents and the real unsaved flat-project capture APIs; confirm restore without stale notes and malformed chunk rejection. Do not rely solely on delayed firmware autosave.
+3. Full runtime state and project persistence: now implemented; verify actual FL Studio 9 save/reopen with two or more synth instances before relying on it.
 4. Refine the native editor and host parameter synchronization. Publish all synthesis, mixer, effects, EQ, modulation and macro controls; remove or disable physical-device-only functions.
 5. Six tracks, MIDI channels/layers/splits/zones and rate fallback. Compare with the same firmware presets and test dense chords.
 6. USER banks, all 27 projects, and compatible preset/project/MFB import/export. Reuse the firmware's validation/codec paths rather than inventing a new device backup format.

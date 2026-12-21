@@ -1,11 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #pragma once
 #include <stdint.h>
+#include "state_format.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
 typedef struct MashinaEngine MashinaEngine;
 MashinaEngine* mashina_engine_create(void);
+MashinaEngine* mashina_engine_restore(const uint8_t*,uint32_t);
+uint32_t mashina_engine_capture(MashinaEngine*,uint8_t*,uint32_t);
+uint32_t mashina_engine_master(MashinaEngine*);
 void mashina_engine_destroy(MashinaEngine*);
 int mashina_engine_render(MashinaEngine*,float*,float*,uint32_t);
 int mashina_engine_midi(MashinaEngine*,uint32_t,uint32_t,uint32_t);

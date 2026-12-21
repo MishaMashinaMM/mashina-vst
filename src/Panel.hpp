@@ -22,6 +22,7 @@ class PanelBridge {
 public:
     std::atomic<bool> visible{false};
     std::atomic<int> master{700};
+    std::atomic<unsigned> generation{0};
     std::atomic<bool> releaseInputs{false};
     bool send(PanelEvent event) {
         unsigned h=head.load(std::memory_order_relaxed);

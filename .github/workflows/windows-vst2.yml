@@ -39,6 +39,11 @@ jobs:
           mkdir -p build
           cc -O2 -ffp-contract=off -w -Ideps/firmware -Ideps/firmware/build/gen -Ideps/firmware/firmware/src tests/native_core.c -lm -o build/native-core
           build/native-core
+          cc -O2 -ffp-contract=off -w -Ideps/firmware -Ideps/firmware/build/gen -Ideps/firmware/firmware/src tests/native_state.c -lm -o build/native-state
+          build/native-state save build/native-state.bin
+          build/native-state restore build/native-state.bin
+          g++ -std=c++11 -O2 -Wall -Wextra tests/state_packet.cpp -o build/state-packet
+          build/state-packet build/native-state.bin
           g++ -std=c++11 -O2 -Wall -Wextra tests/resampler.cpp -o build/resampler-test
           build/resampler-test
           cd deps/firmware
@@ -69,15 +74,7 @@ jobs:
           done
       - name: Build native legacy plugin DLL with DPF
         run: |
-          # DPF's clean-room callback value is incorrectly fixed int64_t at this revision.
-          # On x86 it must be pointer-sized; on x64 this is ABI-equivalent.
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path("deps/dpf/distrho/src/xaymar-vst2/vst.h")
-          s=p.read_text()
-          assert s.count("int64_t p_int2,")==1
-          p.write_text(s.replace("int64_t p_int2,","intptr_t p_int2,"))
-          PY
+          python3 scripts/patch_dpf.py deps/dpf
           make -C src -j2 vst2 \
             CC=i686-w64-mingw32-gcc-posix CXX=i686-w64-mingw32-g++-posix \
             DPF_PATH="$PWD/deps/dpf" DPF_BUILD_DIR="$PWD/build/dpf" DPF_TARGET_DIR="$PWD/dist" \
@@ -113,6 +110,7 @@ jobs:
           mkdir -p build/source/deps/dpf/dgl/src/pugl-upstream
           git -C deps/dpf/dgl/src/pugl-upstream archive HEAD | tar -x -C build/source/deps/dpf/dgl/src/pugl-upstream
           cp deps/dpf/distrho/src/xaymar-vst2/vst.h build/source/deps/dpf/distrho/src/xaymar-vst2/vst.h
+          cp deps/dpf/distrho/src/DistrhoPluginVST2.cpp build/source/deps/dpf/distrho/src/DistrhoPluginVST2.cpp
           mkdir -p build/source/deps/firmware/build
           cp -r deps/firmware/build/gen build/source/deps/firmware/build/
           cp "deps/firmware/assets/fonts/Oxanium[wght].ttf" "deps/firmware/assets/fonts/OFL-Oxanium.txt" build/source/deps/firmware/assets/fonts/

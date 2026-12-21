@@ -43,3 +43,5 @@ Links:
 - https://github.com/Xaymar/vst2sdk
 - https://github.com/WebAssembly/wabt/tree/1.0.36/wasm2c
 - https://forums.steinberg.net/t/vst-2-sdk-discontinued/201774
+
+FL9 milestone 3 also patches only the pinned DPF VST2 get/set chunk dispatch via `scripts/patch_dpf.py`, using the bounded MASHINA-specific binary state packet. The supplied source archive includes the patched wrapper. The VST3 branch is unchanged.

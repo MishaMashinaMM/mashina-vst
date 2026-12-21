@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <vector>
 #include "xaymar-vst2/vst.h"
+#include "../src/StatePacket.hpp"
 static_assert(sizeof(void*)==4,"Smoke host must be x86");
 static_assert(offsetof(vst_effect,process_float)==80,"VST2 x86 layout");
 static_assert(sizeof(vst_effect)==144,"VST2 x86 layout");
@@ -43,7 +44,7 @@ static vst_effect* open(Entry entry,float rate)
 {
     auto* e=const_cast<vst_effect*>(entry(host));
     assert(e && e->magic_number==0x56737450 && e->num_inputs==0 && e->num_outputs==2);
-    assert((e->flags&(1<<8)) && (e->flags&(1<<4)) && e->process_float && e->num_params==2);
+    assert((e->flags&(1<<8)) && (e->flags&(1<<4)) && (e->flags&(1<<5)) && e->process_float && e->num_params==2);
     dispatch(e,0);dispatch(e,10,0,nullptr,rate);dispatch(e,11,1024);dispatch(e,12,1);
     return e;
 }
@@ -98,6 +99,18 @@ static void editor(vst_effect* e) {
     DestroyWindow(hostWindow);
     puts("PASS: Win32 embedded editor, button input, close and reopen");
 }
+static std::vector<uint8_t> save(vst_effect* e) {
+    void* p=nullptr;intptr_t n=dispatch(e,23,0,&p);
+    assert(n>0 && n<=MashinaState::MaxPacket && p);
+    auto* b=static_cast<const uint8_t*>(p);
+    std::vector<uint8_t> bytes(b,b+n),raw;
+    MashinaState::Params params;
+    assert(MashinaState::unpack(bytes.data(),bytes.size(),raw,params));
+    return bytes;
+}
+static void restore(vst_effect* e,std::vector<uint8_t>& bytes) {
+    assert(dispatch(e,24,bytes.size(),bytes.data())==1);
+}
 static void close(vst_effect* e){dispatch(e,12,0);dispatch(e,1);}
 int main(int argc,char** argv)
 {
@@ -124,7 +137,31 @@ int main(int argc,char** argv)
     assert(std::fabs(b->get_parameter(b,0)-1.f/95.f)<0.001f);
     assert(std::fabs(a->get_parameter(a,0))<0.001f);
     send(b,0x90,60,100);assert(render(b,60)>0.001);
-    send(b,0x80,60,0);
+    // Save during an active note. The reopened instance must be silent
+    // until receiving fresh MIDI; its saved preset and rate must survive.
+    auto stateA=save(a),stateB=save(b);
+    assert(stateA!=stateB);
+    close(b);b=open(entry,48000);
+    restore(b,stateB);
+    assert(std::fabs(b->get_parameter(b,0)-1.f/95.f)<0.001f);
+    assert(std::fabs(b->get_parameter(b,1)-0.5f)<0.001f);
+    assert(render(b,60)<0.001);
+    send(b,0x90,60,100);assert(render(b,60)>0.001);send(b,0x80,60,0);
+    // Loading B's chunk into A or a bad chunk into B must not affect
+    // the other instance. Restore snapshots in reverse order.
+    restore(a,stateB);restore(b,stateA);
+    assert(std::fabs(a->get_parameter(a,0)-1.f/95.f)<0.001f);
+    assert(std::fabs(b->get_parameter(b,0))<0.001f);
+    auto bad=stateA;bad.back()^=1;
+    assert(dispatch(a,24,bad.size(),bad.data())==0);
+    assert(dispatch(a,24,1,bad.data())==0);
+    assert(std::fabs(a->get_parameter(a,0)-1.f/95.f)<0.001f);
+    restore(a,stateA);restore(b,stateB);
+    assert(std::fabs(a->get_parameter(a,0))<0.001f);
+    assert(std::fabs(b->get_parameter(b,0)-1.f/95.f)<0.001f);
+    send(a,0x90,60,100);assert(render(a,60)>0.001);send(a,0x80,60,0);
+    send(b,0x90,67,100);assert(render(b,60)>0.001);send(b,0x80,67,0);
+    puts("PASS: native VST2 chunk save/restore, independent instances and malformed rejection");
     editor(a);
     close(a);close(b);FreeLibrary(dll);
     puts("PASS: real x86 DLL, both entry points, two isolated instances, 44.1/48 kHz MIDI and audio");
