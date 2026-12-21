@@ -1,0 +1,150 @@
+name: MASHINA FL9 VST2 x86 prototype
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev/fl9-vst2-x86]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: MishaMashinaMM/mashina-fm1-fw
+          ref: 95ab7b78d3cc7801f457801ccad4ef27d3d5b554
+          path: deps/firmware
+      - uses: actions/checkout@v4
+        with:
+          repository: DISTRHO/DPF
+          ref: 4238e1c7f0351bbe488d79f0899c540543ac7583
+          path: deps/dpf
+      - uses: actions/checkout@v4
+        with:
+          repository: WebAssembly/wabt
+          ref: 3e826ecde1adfba5f88d10d361131405637e65a3
+          path: deps/wabt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install Pillow==12.3.0 numpy==2.3.5 fonttools==4.61.1 Markdown==3.9
+      - name: Generate matching firmware assets
+        working-directory: deps/firmware
+        run: python3 -c "import sys; sys.path.insert(0, 'tools'); import build; build.generate()"
+      - name: Native baseline and host-rate tests
+        run: |
+          mkdir -p build
+          cc -O2 -ffp-contract=off -w -Ideps/firmware -Ideps/firmware/build/gen -Ideps/firmware/firmware/src tests/native_core.c -lm -o build/native-core
+          build/native-core
+          g++ -std=c++11 -O2 -Wall -Wextra tests/resampler.cpp -o build/resampler-test
+          build/resampler-test
+          cd deps/firmware
+          cc -O1 -w -Ibuild/gen -Ifirmware/src -DFELUCCA_NO_SEQUENCER=1 -DMASHINA_HOST_TEST=1 -fsanitize=signed-integer-overflow -fno-sanitize-recover=all tests/melodic_factory_rate_test.c -lm -o ../../build/factory-rates
+          ../../build/factory-rates
+      - uses: emscripten-core/setup-emsdk@v15
+        with:
+          version: "3.1.64"
+      - name: Install x86 compiler and build ahead-of-time translator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-i686-posix binutils-mingw-w64-i686 ninja-build
+          cmake -S deps/wabt -B build/wabt -G Ninja -DBUILD_TESTS=OFF -DBUILD_LIBWASM=OFF -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/wabt --target wasm2c --parallel 2
+      - name: Build isolated native module from real MASHINA sources
+        run: |
+          mkdir -p build/aot
+          emcc -O2 -ffp-contract=off -std=gnu99 -w -Ideps/firmware -Ideps/firmware/build/gen -Ideps/firmware/firmware/src \
+            --no-entry -sSTANDALONE_WASM -sSTACK_SIZE=1048576 -sINITIAL_MEMORY=33554432 -sFILESYSTEM=0 \
+            -o build/aot/mashina.wasm src/firmware_module.c
+          node -e 'const fs=require("fs"); const m=new WebAssembly.Module(fs.readFileSync("build/aot/mashina.wasm")); const imports=WebAssembly.Module.imports(m); if(imports.length) throw Error(JSON.stringify(imports));'
+          build/wabt/wasm2c -n mashina build/aot/mashina.wasm -o build/aot/mashina.c
+          # x86 has no 8 GiB guard-page address space. Use explicit checked memory.
+          for source in build/aot/mashina.c deps/wabt/wasm2c/wasm-rt-impl.c deps/wabt/wasm2c/wasm-rt-mem-impl.c src/engine.c; do
+            i686-w64-mingw32-gcc-posix -O2 -std=gnu11 -msse2 -mfpmath=sse -ffp-contract=off \
+              -fno-optimize-sibling-calls -frounding-math -fsignaling-nans -DWASM_RT_USE_MMAP=0 \
+              -Ibuild/aot -Ideps/wabt/wasm2c -Isrc -c "$source" -o "build/aot/$(basename "$source" .c).o"
+          done
+      - name: Build native legacy plugin DLL with DPF
+        run: |
+          # DPF's clean-room callback value is incorrectly fixed int64_t at this revision.
+          # On x86 it must be pointer-sized; on x64 this is ABI-equivalent.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path("deps/dpf/distrho/src/xaymar-vst2/vst.h")
+          s=p.read_text()
+          assert s.count("int64_t p_int2,")==1
+          p.write_text(s.replace("int64_t p_int2,","intptr_t p_int2,"))
+          PY
+          make -C src -j2 vst2 \
+            CC=i686-w64-mingw32-gcc-posix CXX=i686-w64-mingw32-g++-posix \
+            DPF_PATH="$PWD/deps/dpf" DPF_BUILD_DIR="$PWD/build/dpf" DPF_TARGET_DIR="$PWD/dist" \
+            CXXFLAGS="-fno-fast-math -ffp-contract=off" \
+            EXTRA_DSP_LIBS="$(printf '%s ' "$PWD"/build/aot/*.o)"
+          mv dist/MASHINA-vst.dll dist/MASHINA.dll
+          file dist/MASHINA.dll | tee build/architecture.txt
+          grep -q 'PE32 executable (DLL).*Intel 80386' build/architecture.txt
+          i686-w64-mingw32-objdump -p dist/MASHINA.dll > build/pe.txt
+          grep -q VSTPluginMain build/pe.txt
+          # Independent Windows host smoke: no host SDK or plugin editor dependency.
+          i686-w64-mingw32-g++-posix -std=c++11 -O2 -static -static-libgcc -static-libstdc++ \
+            -Ideps/dpf/distrho/src tests/windows_smoke.cpp -o dist/windows-smoke.exe
+      - name: Collect notices and corresponding source
+        run: |
+          mkdir -p dist/licenses
+          cp deps/firmware/LICENSE dist/licenses/MASHINA-GPL-3.0.txt
+          cp deps/firmware/LICENSING.md dist/licenses/MASHINA-LICENSING.md
+          cp -r deps/firmware/LICENSES dist/licenses/firmware-third-party
+          cp "deps/firmware/assets/fonts/OFL-Oxanium.txt" dist/licenses/
+          cp deps/dpf/LICENSE dist/licenses/DPF-ISC.txt
+          cp deps/dpf/LICENSING.md dist/licenses/DPF-LICENSING.md
+          cp deps/dpf/distrho/src/xaymar-vst2/LICENSE dist/licenses/clean-room-VST2-BSD.txt
+          cp deps/wabt/LICENSE dist/licenses/WABT-Apache-2.0.txt
+          cp README.md dist/READ-ME-FIRST.md
+          cp PROVENANCE.md dist/
+          mkdir -p build/source
+          git archive HEAD | tar -x -C build/source
+          for dep in firmware dpf wabt; do
+            mkdir -p "build/source/deps/$dep"
+            git -C "deps/$dep" archive HEAD | tar -x -C "build/source/deps/$dep"
+          done
+          cp deps/dpf/distrho/src/xaymar-vst2/vst.h build/source/deps/dpf/distrho/src/xaymar-vst2/vst.h
+          mkdir -p build/source/deps/firmware/build
+          cp -r deps/firmware/build/gen build/source/deps/firmware/build/
+          cp "deps/firmware/assets/fonts/Oxanium[wght].ttf" "deps/firmware/assets/fonts/OFL-Oxanium.txt" build/source/deps/firmware/assets/fonts/
+          # Bundle the exact AOT source as well.
+          mkdir -p build/source/build/aot
+          cp build/aot/mashina.{c,h,wasm} build/source/build/aot/
+          tar -czf dist/mashina-corresponding-source.tar.gz -C build/source .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mashina-x86-candidate
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+  windows-test:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mashina-x86-candidate
+          path: dist
+      - name: Load and exercise DLL with actual Windows x86 host
+        shell: pwsh
+        run: |
+          & .\dist\windows-smoke.exe (Resolve-Path .\dist\MASHINA.dll).Path
+          if ($LASTEXITCODE -ne 0) { throw "Windows x86 smoke failed: $LASTEXITCODE" }
+      - name: Package tested DLL and source
+        shell: pwsh
+        run: |
+          Remove-Item dist/windows-smoke.exe
+          Compress-Archive -Path dist/* -DestinationPath mashina-fl9-vst2-x86-prototype.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mashina-fl9-vst2-x86-prototype
+          path: mashina-fl9-vst2-x86-prototype.zip
+          if-no-files-found: error
+          retention-days: 30
