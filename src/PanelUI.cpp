@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "DistrhoUI.hpp"
+#include "Window.hpp"
 #include "Panel.hpp"
 #ifndef NOMINMAX
 #define NOMINMAX
